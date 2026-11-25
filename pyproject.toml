@@ -1,7 +1,7 @@
 [project]
 name = "doom-rl"
 version = "0.1.0"
-description = "Add your description here"
+description = "This project is an attempt to get more familiar with vizdoom and modern RL techniques"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -11,3 +11,11 @@ dependencies = [
     "seaborn>=0.13.2",
     "vizdoom>=1.3.3",
 ]
+authors = [{ "name": "Saad Souilmi" },]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/py"]
