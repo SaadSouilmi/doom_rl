@@ -39,7 +39,7 @@ episodes_to_watch = 10
 
 model_savefile = "./model-doom.pth"
 save_model = True
-load_model = True
+load_model = False
 skip_learning = True
 
 # Configuration file path
@@ -52,7 +52,7 @@ if torch.cuda.is_available():
     DEVICE = torch.device("cuda")
     torch.backends.cudnn.benchmark = True
 else:
-    DEVICE = torch.device("cpu")
+    DEVICE = torch.device("mps")
 
 
 def preprocess(img):
