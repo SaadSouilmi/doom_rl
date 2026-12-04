@@ -10,38 +10,45 @@ import tqdm
 
 class QNet:
     def __init__(self) -> None:
-        self.fc1 = tg.nn.Linear(4, 32)
-        self.fc2 = tg.nn.Linear(32, 2)
+        self.fc1 = tg.nn.Linear(4, 120)
+        self.fc2 = tg.nn.Linear(120, 84)
+        self.fc3 = tg.nn.Linear(84, 2)
 
     def __call__(self, x: tg.Tensor) -> tg.Tensor:
-        x = self.fc1(x)
-        x = x.leaky_relu()
-        x = self.fc2(x)
+        x = self.fc1(x).relu()
+        x = self.fc2(x).relu()
+        x = self.fc3(x)
         return x
 
 class Agent:
     def __init__(
         self, 
-        discount_factor: float = 0.99, 
+        discount_factor: float = 0.99,
         batch_size:      int   = 128,
-        epsilon:         float = 0.1,
-        epsilon_decay:   float = 0.999,
-        epsilon_min:     float = 0.01
+        learning_rate:   float = 2.5e-4,
+        replay_capacity: int   = 10_000,
+        epsilon:         float = 1.0,
+        epsilon_min:     float = 0.05,
     ) -> None:
         self.discount_factor = discount_factor
         self.batch_size      = batch_size
+        self.learning_rate   = learning_rate
+        self.replay_capacity = replay_capacity
+        self.epsilon_start   = epsilon
         self.epsilon         = epsilon
-        self.epsilon_decay   = epsilon_decay
         self.epsilon_min     = epsilon_min
 
         self.actions   = [0, 1]
         self.nactions  = 2
 
-        self.memory = []
+        self.memory          = []
+        self.memory_position = 0
 
         self.qnet      = QNet()
         self.targetnet = QNet()
-        self.opt       = tg.nn.optim.Adam(tg.nn.state.get_parameters(self.qnet))
+        self.opt       = tg.nn.optim.Adam(
+            tg.nn.state.get_parameters(self.qnet), lr=self.learning_rate
+        )
         self.update_target_net()
 
     def get_action(self, state: np.ndarray) -> np.ndarray:
@@ -61,10 +68,16 @@ class Agent:
             target_tensor.realize().assign(qnet_state[name].detach()).realize()
 
     def append_memory(self, state, action, reward, next_state, done) -> None:
-        self.memory.append((state, action, reward, next_state, done))
+        transition = (state, action, reward, next_state, done)
+        if len(self.memory) < self.replay_capacity:
+            self.memory.append(transition)
+        else:
+            self.memory[self.memory_position] = transition
+        self.memory_position = (self.memory_position + 1) % self.replay_capacity
 
     def clear_memory(self) -> None:
         self.memory.clear()
+        self.memory_position = 0
 
     def train(self) -> float:
         batch = random.sample(self.memory, self.batch_size)
@@ -90,10 +103,6 @@ class Agent:
         loss.backward()
         self.opt.step()
 
-        if self.epsilon > self.epsilon_min:
-            self.epsilon *= self.epsilon_decay
-        else: self.epsilon = self.epsilon_min
-
         return float(loss.item())
 
 def test(env, agent: Agent) -> float:
@@ -115,15 +124,14 @@ def test(env, agent: Agent) -> float:
     return float(episode_return)
 
 def run(
-    env, agent: Agent, epochs: int = 100, steps_per_epoch: int = 1000,
-    train_every: int  = 50,
-    plot:        bool = False,
-    test_every:  int  = 10,
+    env, agent: Agent, epochs: int = 500, steps_per_epoch: int = 1000,
+    train_every:       int  = 10,
+    plot:              bool = False,
+    test_every:        int  = 10,
+    learning_starts:   int  = 10_000,
+    target_every:      int  = 500,
+    exploration_steps: int  = 250_000,
 ) -> dict[str, list[int | float]]:
-    if train_every < 1:
-        raise ValueError("train_every must be positive")
-    if test_every < 0:
-        raise ValueError("test_every must be non-negative")
     history        = {name: [] for name in (
         "total_steps", "total_updates", "total_episodes", "mean_return", "std_return",
         "mean_return_20", "mean_loss", "epsilon", "epoch_seconds", "test_return",
@@ -156,6 +164,8 @@ def run(
         epoch_returns = []
         epoch_losses  = []
         for _ in tqdm.trange(steps_per_epoch, colour="green", leave=False):
+            progress      = min(total_steps / exploration_steps, 1.0)
+            agent.epsilon = agent.epsilon_start + progress * (agent.epsilon_min - agent.epsilon_start)
             action = agent.get_action(state).item()
             next_state, reward, terminated, truncated, info = env.step(action)
             episode_return += reward
@@ -164,10 +174,16 @@ def run(
             agent.append_memory(state, action, reward, next_state, terminated)
             total_steps += 1
 
-            if len(agent.memory) >= agent.batch_size and total_steps % train_every == 0:
+            if (
+                total_steps >= learning_starts
+                and len(agent.memory) >= agent.batch_size
+                and total_steps % train_every == 0
+            ):
                 with tg.Context(TRAINING=1):
                     epoch_losses.append(agent.train())
                 total_updates += 1
+            if total_steps >= learning_starts and total_steps % target_every == 0:
+                agent.update_target_net()
             
             if done:
                 epoch_returns.append(episode_return)
@@ -176,8 +192,6 @@ def run(
                 episode_return = 0.0
                 state, info    = env.reset()
             else: state = next_state
-        agent.update_target_net()
-
         epoch_metrics = {
             "total_steps": total_steps,
             "total_updates": total_updates,
@@ -221,7 +235,7 @@ if __name__ == "__main__":
     env   = gym.make("CartPole-v1")
     agent = Agent()
     try:
-        history = run(env, agent, train_every=20, plot=args.plot)
+        history = run(env, agent, plot=args.plot)
     finally:
         env.close()
 
